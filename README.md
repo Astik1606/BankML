@@ -1,33 +1,62 @@
-# Credit Default Prediction from Payment Histories
+# Credit Default Prediction and Training Pipeline
 
-End-to-end binary classification project for credit default prediction using client attributes and payment histories. The pipeline aggregates large parquet datasets with Dask, engineers payment-sequence features, and trains an ensemble of LightGBM models for a highly imbalanced target.
+Credit-risk machine learning project built around payment histories from 3 million clients. It combines Dask-based feature engineering, a LightGBM ensemble, a reproducible command-line training pipeline, artifact persistence, optional MLflow tracking, and tests.
 
-## Results
+## Original results
 
 | Dataset | ROC-AUC |
 |---|---:|
 | Validation | 0.7417 |
 | Hold-out test | 0.7272 |
 
-The training data contains 3,000,000 clients, with defaults representing 3.55% of the target values. Metrics above are taken from the executed cells in `itog.ipynb`.
+The source data contains 3,000,000 clients, with defaults representing 3.55% of the target values. These metrics come from the executed legacy notebook `itog.ipynb` and are stored in `reports/original_notebook_metrics.json`. New pipeline runs write separate metrics and must not be assumed to match the original run without identical data and dependencies.
 
-## Approach
+## Project architecture
 
-1. Load 12 parquet partitions with Dask.
-2. Aggregate client-level attributes using mean, standard deviation, minimum, and maximum statistics.
-3. Engineer payment-history features:
-   - last observed payment status for each of 25 periods;
-   - change between the last two observations;
-   - maximum and mean record number per client.
-4. Fill missing values and prepare 189 model features.
-5. Train three LightGBM models with different random seeds and learning rates.
-6. Average predicted probabilities and evaluate ROC-AUC.
+```mermaid
+flowchart LR
+    A[Parquet payment histories] --> B[Dask aggregation]
+    C[Client targets] --> D[Combined client dataset]
+    B --> D
+    E[Last and trend payment features] --> D
+    D --> F[Deterministic split]
+    F --> G[LightGBM ensemble]
+    G --> H[Metrics and test predictions]
+    G --> I[Versioned model artifact]
+    I --> J[Batch inference API]
+```
 
-The final pipeline saves both test predictions and the trained ensemble.
+## Training pipeline
+
+The Python package in `src/bankml` implements the same main stages as the exploratory notebook:
+
+1. Validate and load partitioned parquet histories.
+2. Aggregate numeric attributes by client.
+3. Build last-value and last-change features for 25 payment periods.
+4. Combine and impute client-level features.
+5. Split train, validation, and test subsets without shuffling.
+6. Train three LightGBM models with different seeds and learning rates.
+7. Evaluate ROC-AUC and save the model, metadata, metrics, and predictions.
+
+Configuration lives in `configs/train.yaml`; training does not require editing source code.
+
+## Quick start
+
+Python 3.10+ is recommended.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+pytest -q
+ruff check src tests scripts
+```
+
+To reproduce the legacy analysis, install `.[notebook]` and open `itog.ipynb`.
 
 ## Data
 
-The raw datasets are not included in this repository. To reproduce the notebook, place the files in the repository root as follows:
+Raw data is not included. Place the source files in the repository root:
 
 ```text
 train_data/
@@ -37,40 +66,70 @@ train_data/
 train_target.csv
 ```
 
-`train_target.csv` must contain `id` and `flag` columns. `description.xlsx` contains the available feature description.
+`train_target.csv` must contain unique `id` values and a binary `flag` target. `description.xlsx` contains the available feature description.
+
+## Train
+
+```bash
+python scripts/train.py --config configs/train.yaml
+# or, after installation
+bankml-train --config configs/train.yaml
+```
+
+Outputs are written to `artifacts/`:
+
+```text
+model.joblib          LightGBM ensemble and feature metadata
+metrics.json          Metrics and dataset split information
+test_predictions.csv  IDs, targets, and ensemble probabilities
+```
+
+The inference wrapper accepts an already engineered client-level frame:
+
+```python
+import pandas as pd
+from bankml.inference import CreditDefaultPredictor
+
+predictor = CreditDefaultPredictor("artifacts/model.joblib")
+features = pd.read_parquet("engineered_clients.parquet")
+probabilities = predictor.predict_proba(features)
+```
+
+Only load Joblib artifacts from trusted training runs.
+
+## Optional MLflow tracking
+
+```bash
+pip install -e ".[mlflow]"
+export MLFLOW_TRACKING_URI=file:./mlruns
+python scripts/train.py --config configs/train.yaml
+```
+
+When `MLFLOW_TRACKING_URI` is set, parameters, numeric metrics, metrics JSON, and the model artifact are logged.
 
 ## Repository structure
 
 ```text
-itog.ipynb            Feature engineering, training, and evaluation
-test_predictions.csv  Predictions generated by the executed notebook
-description.xlsx      Feature description
-requirements.txt      Python dependencies
+src/bankml/           Reusable training and inference package
+configs/train.yaml   Data paths, split ratios, and model configurations
+scripts/train.py     Command-line entry point
+tests/               Feature, split, model, and artifact tests
+itog.ipynb           Original executed analysis and training notebook
+reports/             Historical metrics from the original notebook
+models/              Artifact documentation
 ```
-
-## Reproduction
-
-Python 3.10+ is recommended.
-
-```bash
-python -m venv .venv
-source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-jupyter notebook itog.ipynb
-```
-
-Run the notebook cells sequentially after adding the source data. Processing the full dataset requires sufficient RAM and disk space for the aggregated parquet artifact.
 
 ## Limitations and next steps
 
-- The current split is based on sorted client IDs. A production-ready evaluation should use an out-of-time split when timestamps are available.
-- ROC-AUC measures ranking quality but not probability calibration. Calibration and threshold selection should be evaluated separately.
-- The training pipeline is notebook-based. The next engineering step is to move it into parameterized scripts with configuration, logging, and reproducible data versions.
-- Model monitoring, data drift checks, and an inference service are not implemented in this project.
+- The split is based on sorted client IDs. An out-of-time split is preferable when timestamps are available.
+- ROC-AUC measures ranking quality, not calibration or fairness. Threshold selection requires business costs and a calibrated probability assessment.
+- The full 3-million-client dataset is not available in CI; tests use small synthetic data and the original metrics are kept separately.
+- Raw-data validation, model monitoring, data drift detection, and subgroup fairness analysis are still required before any real-world use.
+- See `MODEL_CARD.md` for intended use and model-risk limitations.
 
 ## Tech stack
 
-Python, pandas, NumPy, Dask, LightGBM, scikit-learn, PyArrow, Jupyter.
+Python, pandas, NumPy, Dask, LightGBM, scikit-learn, PyArrow, Joblib, PyYAML, MLflow, pytest, Ruff, Jupyter.
 
 ## License
 
