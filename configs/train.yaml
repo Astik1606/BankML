@@ -1,0 +1,10 @@
+data_glob: train_data/train_data_*.pq
+target_path: train_target.csv
+output_dir: artifacts
+valid_fraction: 0.15
+test_fraction: 0.15
+seeds: [42, 123, 456]
+learning_rates: [0.01, 0.015, 0.008]
+num_boost_round: 5000
+early_stopping_rounds: 150
+n_jobs: -1

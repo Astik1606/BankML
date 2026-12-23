@@ -1,0 +1,9 @@
+{
+  "source": "itog.ipynb executed outputs",
+  "validation_roc_auc": 0.741677,
+  "test_roc_auc": 0.727245,
+  "training_clients": 3000000,
+  "positive_class_fraction": 0.035481,
+  "feature_count": 189,
+  "split_strategy": "sorted_client_id"
+}

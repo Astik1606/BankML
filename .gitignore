@@ -10,6 +10,11 @@ train_data/
 train_target.csv
 final_df_full.parquet
 ensemble_lgb_3.pkl
+artifacts/
+models/*.joblib
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
 
 # IDE and OS
 .vscode/
